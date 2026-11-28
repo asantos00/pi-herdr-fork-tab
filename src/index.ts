@@ -1,13 +1,20 @@
 import { execFile } from "node:child_process";
 import { unlink } from "node:fs/promises";
 import { promisify } from "node:util";
-import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
+  copyToClipboard,
+  SessionManager,
+  TreeSelectorComponent,
+  type ExtensionAPI,
+  type ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
+import {
+  findForkChoice,
   findTabName,
-  forkChoices,
   forkTabName,
   parseHerdrLocation,
   tabNewArguments,
+  type ForkChoice,
 } from "./herdr.ts";
 
 const execFileAsync = promisify(execFile);
@@ -22,7 +29,50 @@ async function run(command: string, args: string[]): Promise<string> {
   return result.stdout;
 }
 
-async function forkIntoTab(ctx: ExtensionContext, requestedName = ""): Promise<void> {
+async function selectForkPoint(pi: ExtensionAPI, ctx: ExtensionContext): Promise<ForkChoice | undefined> {
+  const tree = ctx.sessionManager.getTree();
+  const entries = ctx.sessionManager.getEntries();
+  if (tree.length === 0) return undefined;
+
+  return ctx.ui.custom<ForkChoice | undefined>((tui, _theme, _keybindings, done) => {
+    const selector = new TreeSelectorComponent(
+      tree,
+      ctx.sessionManager.getLeafId(),
+      tui.terminal.rows,
+      (entryId) => {
+        const choice = findForkChoice(entries, entryId);
+        if (!choice) {
+          ctx.ui.notify("Select a user prompt that has earlier history", "warning");
+          return;
+        }
+        done(choice);
+      },
+      () => done(undefined),
+      (entryId, label) => pi.setLabel(entryId, label),
+      undefined,
+      "user-only",
+    );
+
+    selector.onCopy = async (text) => {
+      if (!text) {
+        ctx.ui.notify("Selected entry has no text to copy", "error");
+        return;
+      }
+      try {
+        await copyToClipboard(text);
+        ctx.ui.notify("Copied selected message to clipboard", "info");
+      } catch (error) {
+        ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
+      }
+    };
+
+    return selector;
+  }, {
+    blocked: { kind: "question", message: "Choose where to fork the Pi session" },
+  });
+}
+
+async function forkIntoTab(pi: ExtensionAPI, ctx: ExtensionContext, requestedName = ""): Promise<void> {
   if (ctx.mode !== "tui") {
     ctx.ui.notify("Forking into a Herdr tab requires interactive mode", "error");
     return;
@@ -40,25 +90,10 @@ async function forkIntoTab(ctx: ExtensionContext, requestedName = ""): Promise<v
     return;
   }
 
-  // Snapshot the branch immediately. This remains safe while the current agent
-  // is streaming: completed entries and the active user prompt are persisted.
-  const choices = forkChoices(ctx.sessionManager.getBranch());
-  if (choices.length === 0) {
-    ctx.ui.notify("The current session has no user message to fork from", "error");
-    return;
-  }
-
-  const selectedLabel = await ctx.ui.select(
-    "Fork into a new Herdr tab from…",
-    choices.map((choice) => choice.label),
-  );
-  if (!selectedLabel) return;
-
-  const selected = choices.find((choice) => choice.label === selectedLabel);
-  if (!selected) {
-    ctx.ui.notify("The selected history entry is no longer available", "error");
-    return;
-  }
+  // Snapshot the complete session tree immediately. This remains safe while the
+  // current agent is streaming: completed entries and the active user prompt are persisted.
+  const selected = await selectForkPoint(pi, ctx);
+  if (!selected) return;
 
   try {
     const terminal = await run("hc", ["get", terminalId, "--json"]);
@@ -95,11 +130,11 @@ async function forkIntoTab(ctx: ExtensionContext, requestedName = ""): Promise<v
 export default function herdrForkTab(pi: ExtensionAPI): void {
   pi.registerCommand("fork-tab", {
     description: "Choose a history point and fork it into a new Herdr tab",
-    handler: async (args, ctx) => forkIntoTab(ctx, args),
+    handler: async (args, ctx) => forkIntoTab(pi, ctx, args),
   });
 
   pi.registerShortcut(FORK_SHORTCUT, {
     description: "Choose a history point and fork it into a new Herdr tab",
-    handler: async (ctx) => forkIntoTab(ctx),
+    handler: async (ctx) => forkIntoTab(pi, ctx),
   });
 }

@@ -31,7 +31,6 @@ type SessionEntry = {
 };
 
 export type ForkChoice = {
-  label: string;
   forkFromId: string;
   draft: string;
 };
@@ -79,20 +78,16 @@ function messageText(entry: SessionEntry): string {
     .join("\n\n");
 }
 
-export function forkChoices(entries: SessionEntry[]): ForkChoice[] {
-  const userEntries = entries.filter(
-    (entry) => entry.type === "message" && entry.message?.role === "user" && entry.parentId,
-  );
+export function findForkChoice(entries: SessionEntry[], entryId: string): ForkChoice | undefined {
+  const entry = entries.find((candidate) => candidate.id === entryId);
+  if (entry?.type !== "message" || entry.message?.role !== "user" || !entry.parentId) {
+    return undefined;
+  }
 
-  return userEntries.map((entry, index) => {
-    const draft = messageText(entry);
-    const summary = draft.replace(/\s+/g, " ").trim() || "[non-text message]";
-    return {
-      label: `${String(index + 1).padStart(2, "0")} · ${summary.slice(0, 100)}`,
-      forkFromId: entry.parentId!,
-      draft,
-    };
-  }).reverse();
+  return {
+    forkFromId: entry.parentId,
+    draft: messageText(entry),
+  };
 }
 
 export function forkTabName(requestedName: string, currentName?: string, sessionName?: string): string {
