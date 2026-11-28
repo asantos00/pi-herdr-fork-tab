@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  findForkChoice,
   findTabName,
-  forkChoices,
   forkTabName,
   parseHerdrLocation,
   tabNewArguments,
@@ -19,30 +19,41 @@ describe("parseHerdrLocation", () => {
   });
 });
 
-describe("forkChoices", () => {
-  test("lists user messages newest first and forks before each selected prompt", () => {
+describe("findForkChoice", () => {
+  test("resolves a selected user prompt from any branch in the full session tree", () => {
     const entries = [
       { id: "setup", parentId: null, type: "model_change" },
       { id: "u1", parentId: "setup", type: "message", message: { role: "user", content: "First idea" } },
       { id: "a1", parentId: "u1", type: "message", message: { role: "assistant", content: "Answer" } },
       {
-        id: "u2",
+        id: "u-active",
         parentId: "a1",
         type: "message",
-        message: { role: "user", content: [{ type: "text", text: "Try another path" }] },
+        message: { role: "user", content: "Continue active path" },
+      },
+      {
+        id: "u-abandoned",
+        parentId: "a1",
+        type: "message",
+        message: { role: "user", content: [{ type: "text", text: "Try abandoned path" }] },
       },
     ];
 
-    expect(forkChoices(entries)).toEqual([
-      { label: "02 · Try another path", forkFromId: "a1", draft: "Try another path" },
-      { label: "01 · First idea", forkFromId: "setup", draft: "First idea" },
-    ]);
+    expect(findForkChoice(entries, "u-abandoned")).toEqual({
+      forkFromId: "a1",
+      draft: "Try abandoned path",
+    });
   });
 
-  test("ignores user entries that cannot be forked before", () => {
-    expect(forkChoices([
-      { id: "u1", parentId: null, type: "message", message: { role: "user", content: "Root" } },
-    ])).toEqual([]);
+  test("rejects entries that are not forkable user prompts", () => {
+    const entries = [
+      { id: "root", parentId: null, type: "message", message: { role: "user", content: "Root" } },
+      { id: "assistant", parentId: "root", type: "message", message: { role: "assistant", content: "Answer" } },
+    ];
+
+    expect(findForkChoice(entries, "root")).toBeUndefined();
+    expect(findForkChoice(entries, "assistant")).toBeUndefined();
+    expect(findForkChoice(entries, "missing")).toBeUndefined();
   });
 });
 
